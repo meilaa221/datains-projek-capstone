@@ -1,0 +1,118 @@
+# Lab uji Datains: sistem kampus tiruan untuk mencoba panel admin. Panduan: uji/README.md
+#
+# Ringan (MariaDB, PostgreSQL, Neo Feeder tiruan, API tiruan):
+#   docker compose -f uji/docker-compose.yml up -d
+# Lengkap (+ SQL Server & Oracle, butuh ±4 GB RAM tambahan):
+#   docker compose -f uji/docker-compose.yml --profile lengkap up -d
+# Matikan & hapus semua data uji:
+#   docker compose -f uji/docker-compose.yml --profile lengkap down -v
+name: datains-uji
+
+services:
+  siakad:
+    image: mariadb:11
+    container_name: uji-siakad-mariadb
+    environment:
+      MARIADB_ROOT_PASSWORD: UjiRoot2026
+    ports:
+      - "3316:3306"
+    volumes:
+      - ./db/mariadb:/docker-entrypoint-initdb.d:ro
+      - uji-siakad:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      retries: 30
+
+  simpeg:
+    image: postgres:16-alpine
+    container_name: uji-simpeg-postgres
+    environment:
+      POSTGRES_DB: simpeg
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: UjiRoot2026
+    ports:
+      - "5442:5432"
+    volumes:
+      - ./db/postgres:/docker-entrypoint-initdb.d:ro
+      - uji-simpeg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d simpeg"]
+      interval: 5s
+      retries: 30
+
+  feeder:
+    image: node:22-alpine
+    container_name: uji-neo-feeder
+    command: ["node", "/uji/mock/feeder.mjs"]
+    environment:
+      PORT: "3003"
+    ports:
+      - "3003:3003"
+    volumes:
+      - ./:/uji:ro
+
+  api:
+    image: node:22-alpine
+    container_name: uji-api-sinta
+    command: ["node", "/uji/mock/api.mjs"]
+    environment:
+      PORT: "3010"
+    ports:
+      - "3010:3010"
+    volumes:
+      - ./:/uji:ro
+
+  keuangan:
+    profiles: ["lengkap"]
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: uji-keuangan-sqlserver
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: UjiSa#2026Kuat
+    ports:
+      - "1443:1433"
+    volumes:
+      - uji-keuangan:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'UjiSa#2026Kuat' -Q 'SELECT 1' || exit 1"]
+      interval: 10s
+      retries: 30
+      start_period: 20s
+
+  # SQL Server tidak punya folder init otomatis; layanan ini menjalankan skripnya sekali lalu berhenti.
+  keuangan-init:
+    profiles: ["lengkap"]
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: uji-keuangan-init
+    entrypoint: ["/opt/mssql-tools18/bin/sqlcmd", "-C", "-S", "keuangan", "-U", "sa", "-P", "UjiSa#2026Kuat", "-i", "/init/01-keuangan.sql"]
+    volumes:
+      - ./db/mssql:/init:ro
+    depends_on:
+      keuangan:
+        condition: service_healthy
+    restart: "no"
+
+  pmb:
+    profiles: ["lengkap"]
+    image: gvenzl/oracle-free:23-slim
+    container_name: uji-pmb-oracle
+    environment:
+      ORACLE_PASSWORD: UjiOracle2026
+    ports:
+      - "1531:1521"
+    volumes:
+      - ./db/oracle:/container-entrypoint-initdb.d:ro
+      - uji-pmb:/opt/oracle/oradata
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 10s
+      retries: 60
+      start_period: 30s
+
+volumes:
+  uji-siakad:
+  uji-simpeg:
+  uji-keuangan:
+  uji-pmb:

@@ -1,0 +1,20 @@
+# dependencies
+/node_modules
+
+# hasil build
+/dist
+
+# env files (contoh boleh di-commit)
+.env*
+!.env.example
+
+# Prisma client hasil generate
+/src/generated
+
+# misc
+.DS_Store
+*.log
+/.claude/
+
+# file cadangan database (npm run db:ekspor): berisi data pribadi
+/cadangan

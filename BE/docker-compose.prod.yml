@@ -1,0 +1,66 @@
+# Instalasi produksi Datains di server kampus (frontend + backend + database). Panduan lengkap: docs/INSTALASI.md
+# Repo FE dan BE di-clone berdampingan dalam satu folder:
+#   datains/
+#     BE/   ← jalankan perintah dari sini
+#     FE/
+#   1. cp .env.example .env.production   lalu isi semua nilainya
+#   2. docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-datains}
+      POSTGRES_USER: ${POSTGRES_USER:-datains}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Isi POSTGRES_PASSWORD di .env.production}
+    volumes:
+      - datains-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-datains} -d ${POSTGRES_DB:-datains}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Menjalankan migrasi database sekali setiap kali dinyalakan/diperbarui, lalu berhenti.
+  migrate:
+    build:
+      context: .
+      target: migrator
+    env_file: .env.production
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-datains}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-datains}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  # REST API + penjadwal sinkronisasi. Tidak dibuka ke luar: hanya frontend yang memanggilnya.
+  be:
+    build:
+      context: .
+      target: runner
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-datains}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-datains}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  fe:
+    build:
+      context: ${FE_PATH:-../FE}
+    restart: unless-stopped
+    environment:
+      BE_URL: http://be:4000
+      ADMIN_LOGIN_PATH: ${ADMIN_LOGIN_PATH:?Isi ADMIN_LOGIN_PATH di .env.production}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?Isi INTERNAL_API_KEY di .env.production}
+      # Jumlah reverse proxy (Nginx/Caddy) di depan frontend; dipakai untuk membaca IP asli pengunjung.
+      TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-1}
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    depends_on:
+      - be
+
+volumes:
+  datains-db:

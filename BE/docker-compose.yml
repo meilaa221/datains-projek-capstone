@@ -1,0 +1,23 @@
+# Database pengembangan lokal. Jalankan: docker compose up -d
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: datains-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: datains
+      POSTGRES_USER: datains
+      POSTGRES_PASSWORD: datains_dev
+    ports:
+      # 5433 agar tidak bentrok dengan PostgreSQL lain yang mungkin sudah terpasang di 5432.
+      - "5433:5432"
+    volumes:
+      - datains-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U datains -d datains"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  datains-pgdata:

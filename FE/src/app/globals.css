@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+/* Datains hanya memakai tampilan terang (semua latar ditulis terang), jadi mode gelap OS tidak boleh
+   mengubah warna teks bawaan maupun kontrol form browser. */
+:root {
+  --background: #ffffff;
+  --foreground: #171717;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-public-sans);
+  --font-abhaya: var(--font-abhaya-libre);
+  --font-noto-serif: var(--font-noto-serif);
+  --font-work-sans: var(--font-work-sans);
+  --font-manrope: var(--font-manrope);
+  --font-inter: var(--font-inter);
+  --font-jakarta: var(--font-plus-jakarta-sans);
+  --font-alan: var(--font-alan-sans);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+/* Kotak pembungkus blok dashboard. Variabel diisi dari tampilan blok (lihat tampilanStyle). */
+@layer components {
+  .blok-kotak {
+    border-radius: 0.75rem;
+    border: var(--blok-garis-tebal, 1px) solid var(--blok-garis, #bec9c0);
+    background-color: var(--blok-latar, #ffffff);
+    box-shadow: var(--blok-bayangan, none);
+  }
+}
+
+/* Cetak / simpan PDF dari dashboard publik: warna grafik ikut tercetak, kotak tidak terpotong di tengah. */
+@media print {
+  @page {
+    margin: 12mm;
+  }
+  html,
+  body {
+    background: #fff !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  main section,
+  main article,
+  main figure,
+  main table,
+  main .rounded-xl {
+    break-inside: avoid;
+  }
+}

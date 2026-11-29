@@ -1,0 +1,25 @@
+name: Deploy ke VM
+
+# Setiap push ke main memicu deploy ulang (BE + FE) di VM.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VM_HOST }}
+          username: ${{ secrets.VM_USER }}
+          password: ${{ secrets.VM_PASSWORD }}
+          script_stop: true
+          command_timeout: 30m
+          script: /opt/datains/deploy.sh

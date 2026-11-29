@@ -1,0 +1,52 @@
+{
+  "name": "datains-be",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Backend Datains: REST API, Prisma, konektor sumber data, dan sinkronisasi ETL.",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm --packages=external --sourcemap --outfile=dist/index.js",
+    "start": "node --enable-source-maps dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "postinstall": "prisma generate",
+    "db:up": "docker compose up -d",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:seed": "prisma db seed",
+    "db:seed:reset": "tsx prisma/seed.ts --reset",
+    "db:studio": "prisma studio",
+    "db:ekspor": "node scripts/db-cadangan.mjs ekspor",
+    "db:impor": "node scripts/db-cadangan.mjs impor",
+    "referensi:pasang": "tsx scripts/pasang-referensi.ts",
+    "uji:up": "docker compose -f uji/docker-compose.yml up -d",
+    "uji:up:lengkap": "docker compose -f uji/docker-compose.yml --profile lengkap up -d",
+    "uji:down": "docker compose -f uji/docker-compose.yml --profile lengkap down -v",
+    "uji:siapkan": "tsx uji/siapkan-datains.mts --sumber",
+    "uji:hapus": "tsx uji/siapkan-datains.mts --hapus",
+    "uji:generate": "node uji/generate.mjs"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.6",
+    "@prisma/adapter-pg": "^7.10.0",
+    "@prisma/client": "^7.10.0",
+    "dotenv": "^18.0.6",
+    "hono": "^4.13.16",
+    "mssql": "^12.7.6",
+    "mysql2": "^3.24.6",
+    "oracledb": "^26.0.0",
+    "pg": "^8.23.1",
+    "read-excel-file": "^9.3.12"
+  },
+  "devDependencies": {
+    "@types/mssql": "^12.3.0",
+    "@types/node": "^22",
+    "@types/oracledb": "^7.0.3",
+    "@types/pg": "^8.23.1",
+    "esbuild": "^0.28.2",
+    "prisma": "^7.10.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5",
+    "write-excel-file": "^2.3.6"
+  }
+}

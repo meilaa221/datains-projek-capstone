@@ -1,0 +1,279 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// Dataset siap pakai yang bisa dipilih admin di Pembuat Grafik.
+/// Nantinya diisi oleh proses sinkronisasi dari sumber data (SIA, SIMPEG, dll).
+model Dataset {
+  id        String       @id @default(cuid())
+  key       String       @unique
+  nama      String
+  deskripsi String       @default("")
+  /// Daftar kolom: [{ key, label, tipe: "dimensi" | "ukuran" }]
+  kolom     Json
+  rows      DatasetRow[]
+  charts    Chart[]
+  /// Diisi bila dataset ini hasil sinkronisasi query dari sumber data eksternal.
+  sumberQuery SumberQuery?
+  /// Nama file CSV/Excel terakhir yang diunggah ke dataset ini (kosong = diisi manual/sinkron).
+  asalFile     String    @default("")
+  diunggahPada DateTime?
+  updatedAt DateTime     @updatedAt
+}
+
+enum TipeSumber {
+  POSTGRESQL
+  MYSQL
+  SQLSERVER
+  ORACLE
+  REST_API
+  /// Web service Neo Feeder PDDikti (wajib dimiliki setiap perguruan tinggi).
+  FEEDER
+}
+
+enum IntervalSinkron {
+  MENIT_5
+  JAM_1
+  HARIAN
+  MINGGUAN
+}
+
+enum StatusSumber {
+  TERHUBUNG
+  SINKRONISASI
+  NONAKTIF
+  GANGGUAN
+}
+
+/// Koneksi ke sistem kampus (SIAKAD, SIMPEG, dll) yang datanya disalin ke Dataset.
+model SumberData {
+  id                 String          @id @default(cuid())
+  nama               String
+  tipe               TipeSumber
+  host               String
+  port               Int
+  database           String          @default("")
+  skema              String          @default("")
+  deskripsi          String          @default("")
+  username           String          @default("")
+  /// Password terenkripsi AES-256-GCM (lihat src/lib/sumber-data/crypto.ts). Tidak pernah dikirim ke browser.
+  passwordEnc        String          @default("")
+  ssl                Boolean         @default(false)
+  aktif              Boolean         @default(true)
+  interval           IntervalSinkron @default(HARIAN)
+  sinkronOtomatis    Boolean         @default(true)
+  notifikasiGangguan Boolean         @default(false)
+  status             StatusSumber    @default(GANGGUAN)
+  pesanStatus        String          @default("")
+  latensiMs          Int?
+  terakhirSinkron    DateTime?
+  queries            SumberQuery[]
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+}
+
+/// Satu query SELECT pada sumber data; hasilnya menggantikan isi satu Dataset setiap sinkronisasi.
+model SumberQuery {
+  id              String     @id @default(cuid())
+  sumberId        String
+  sumber          SumberData @relation(fields: [sumberId], references: [id], onDelete: Cascade)
+  datasetId       String     @unique
+  dataset         Dataset    @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  query           String
+  /// Rancangan dari pembuat dataset tanpa SQL (tabel, pengelompokan, hitungan, saringan); null bila query ditulis manual.
+  rancangan       Json?
+  jumlahBaris     Int?
+  pesanError      String     @default("")
+  terakhirSinkron DateTime?
+
+  @@index([sumberId])
+}
+
+model DatasetRow {
+  id        String  @id @default(cuid())
+  datasetId String
+  dataset   Dataset @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  data      Json
+
+  @@index([datasetId])
+}
+
+enum ChartTemplate {
+  BAR
+  LINE
+  DONUT
+  /// Kartu angka (satu nilai utama dengan ikon, warna, badge, dll.).
+  KPI
+  TABLE
+  /// Daftar bar progres per kategori.
+  PROGRES
+  /// Peta sebaran per provinsi (kategori = nama provinsi).
+  PETA
+  /// Tabel rincian: 1 baris dataset = 1 baris tabel, kolom berisi kolom dataset atau teks + isi kolom.
+  RINCIAN
+}
+
+enum Agregasi {
+  SUM
+  AVG
+  COUNT
+  MIN
+  MAX
+  /// Banyak nilai berbeda pada satu kolom (mis. jumlah prodi dari data mahasiswa).
+  UNIK
+  /// Rumus tulisan admin (kolom Chart.rumus).
+  RUMUS
+}
+
+/// Cara baris dataset diubah menjadi kategori grafik.
+enum BentukData {
+  /// Baris dikelompokkan per isi kolom kategori lalu dihitung (bawaan).
+  KELOMPOK
+  /// Beberapa kolom dibandingkan: tiap kolom terpilih menjadi satu kategori.
+  KOLOM
+  /// Setiap baris menjadi satu kategori, nilainya apa adanya (tanpa dihitung ulang).
+  BARIS
+}
+
+enum Urutan {
+  NONE
+  ASC
+  DESC
+}
+
+/// Folder untuk mengelompokkan grafik di Pembuat Grafik (satu tingkat).
+model FolderGrafik {
+  id        String   @id @default(cuid())
+  nama      String
+  urutan    Int      @default(0)
+  charts    Chart[]
+  createdAt DateTime @default(now())
+}
+
+/// Grafik buatan admin.
+model Chart {
+  id          String          @id @default(cuid())
+  /// Kunci stabil untuk grafik bawaan (dipakai seed); null untuk grafik buatan admin.
+  kunci       String?         @unique
+  judul       String
+  deskripsi   String          @default("")
+  template    ChartTemplate
+  datasetId   String
+  dataset     Dataset         @relation(fields: [datasetId], references: [id], onDelete: Restrict)
+  /// Folder di Pembuat Grafik; null = tanpa folder. Folder dihapus → grafik kembali ke "tanpa folder".
+  folderId    String?
+  folder      FolderGrafik?   @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  dimensi     String?
+  ukuran      String[]
+  agregasi    Agregasi        @default(SUM)
+  bentuk      BentukData      @default(KELOMPOK)
+  urutan      Urutan          @default(NONE)
+  batas       Int?
+  filterKolom String?
+  filterNilai String?
+  /// Rumus bila agregasi = RUMUS, mis. `COUNT(status = "Aktif") / COUNT() * 100`; lihat lib/charts/rumus.ts.
+  rumus       String          @default("")
+  /// Pengaturan tampilan (label, ikon Bootstrap, warna, badge, format, warna seri, dll.); lihat lib/charts/tampilan.ts.
+  tampilan    Json            @default("{}")
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([folderId])
+}
+
+/// Halaman dashboard yang isinya disusun dari blok di panel admin.
+model Page {
+  id        String   @id @default(cuid())
+  path      String   @unique
+  judul     String
+  blocks    Block[]
+  updatedAt DateTime @updatedAt
+}
+
+/// Satu bagian halaman (kartu statistik, grafik, tabel, dll). Isi tiap jenis ada di `props`.
+model Block {
+  id     String @id @default(cuid())
+  pageId String
+  page   Page   @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  tipe   String
+  urutan Int    @default(0)
+  /// "penuh" | "duapertiga" | "setengah" | "sepertiga"
+  lebar  String @default("penuh")
+  props  Json
+
+  @@index([pageId, urutan])
+}
+
+/// Menu sidebar dashboard (bertingkat dua: menu dan submenu).
+model MenuItem {
+  id       String     @id @default(cuid())
+  label    String
+  /// Nama ikon sidebar (dashboard, kpi, mahasiswa, dosen, publikasi, tridharma, tatakelola).
+  ikon     String     @default("")
+  path     String?
+  urutan   Int        @default(0)
+  parentId String?
+  parent   MenuItem?  @relation("SubMenu", fields: [parentId], references: [id], onDelete: Cascade)
+  children MenuItem[] @relation("SubMenu")
+
+  @@index([parentId, urutan])
+}
+
+enum Peran {
+  /// Semua akses, termasuk sumber data, pengguna, dan pengaturan.
+  SUPERADMIN
+  /// Menyusun halaman, grafik, data, dan menu.
+  EDITOR
+  /// Pimpinan (mis. Rektor): hanya melihat panel, tidak bisa mengubah apa pun.
+  PIMPINAN
+}
+
+/// Akun panel admin. Akun dari ADMIN_USERNAME di .env tetap berlaku sebagai superadmin cadangan.
+model Pengguna {
+  id            String         @id @default(cuid())
+  nama          String
+  /// Dipakai sebagai username saat login.
+  email         String         @unique
+  /// Format scrypt:<salt hex>:<hash hex>, sama dengan ADMIN_PASSWORD_HASH.
+  passwordHash  String
+  peran         Peran          @default(EDITOR)
+  aktif         Boolean        @default(true)
+  telepon       String         @default("")
+  unit          String         @default("")
+  terakhirLogin DateTime?
+  logs          LogAktivitas[]
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+}
+
+/// Jejak audit: siapa mengubah apa dan kapan.
+model LogAktivitas {
+  id         String    @id @default(cuid())
+  waktu      DateTime  @default(now())
+  penggunaId String?
+  pengguna   Pengguna? @relation(fields: [penggunaId], references: [id], onDelete: SetNull)
+  /// Disalin saat kejadian supaya log tetap terbaca walau akunnya dihapus.
+  nama       String
+  email      String    @default("")
+  peran      String    @default("")
+  aktivitas  String
+  objek      String    @default("")
+  /// "sistem" | "data" | "halaman" | "menu" | "pengguna"
+  jenisObjek String    @default("sistem")
+  berhasil   Boolean   @default(true)
+  alamatIp   String    @default("")
+
+  @@index([waktu])
+}
+
+/// Pengaturan institusi (identitas kampus, tampilan, keamanan) dalam bentuk kunci → nilai JSON.
+model Pengaturan {
+  kunci     String   @id
+  nilai     Json
+  updatedAt DateTime @updatedAt
+}
