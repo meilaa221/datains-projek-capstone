@@ -58,9 +58,27 @@ services:
       # Jumlah reverse proxy (Nginx/Caddy) di depan frontend; dipakai untuk membaca IP asli pengunjung.
       TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-1}
     ports:
-      - "${APP_PORT:-3000}:3000"
+      - "127.0.0.1:${APP_PORT:-3000}:3000"
     depends_on:
       - be
 
+  # HTTPS otomatis (Let's Encrypt). Cookie sesi admin hanya diterima browser lewat HTTPS.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?Isi SITE_DOMAIN di .env.production}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - fe
+
 volumes:
   datains-db:
+  caddy-data:
+  caddy-config:
