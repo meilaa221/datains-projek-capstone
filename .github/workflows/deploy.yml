@@ -1,20 +1,24 @@
-name: Deploy ke VM
+name: Deploy ke Production (main)
 
-# Setiap push ke main memicu deploy ulang (BE + FE) di VM.
+# Setiap promosi (merge) dari staging ke main memicu workflow ini.
+# Job memakai GitHub Environment "production" agar deploy ke server live
+# BERHENTI MENUNGGU ACC (Required Reviewers) dari pemilik repo sebelum dijalankan.
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
 concurrency:
-  group: deploy
+  group: deploy-production
   cancel-in-progress: false
 
 jobs:
   deploy:
+    name: Deploy Production (Menunggu ACC)
     runs-on: ubuntu-latest
+    environment: production
     steps:
-      - name: Deploy via SSH
+      - name: Deploy via SSH ke VM Production
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VM_HOST }}
