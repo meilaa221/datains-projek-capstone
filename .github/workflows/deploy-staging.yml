@@ -1,0 +1,79 @@
+name: Deploy ke Staging
+
+# Setiap merge/push ke branch staging otomatis mendeploy BE + FE ke server staging
+# agar integrasi FE dan BE bisa diuji langsung sebelum dipromosikan ke main.
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy-staging:
+    name: Deploy Server Staging
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Periksa konfigurasi Secrets server staging
+        id: cek-secrets
+        env:
+          STAGING_VM_HOST: ${{ secrets.STAGING_VM_HOST }}
+          STAGING_VM_USER: ${{ secrets.STAGING_VM_USER }}
+          STAGING_VM_PASSWORD: ${{ secrets.STAGING_VM_PASSWORD }}
+          STAGING_URL: ${{ secrets.STAGING_URL }}
+        shell: bash
+        run: |
+          if [[ -n "$STAGING_VM_HOST" && -n "$STAGING_VM_USER" && -n "$STAGING_VM_PASSWORD" ]]; then
+            echo "siap=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "siap=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Server Staging Belum Dikonfigurasi"
+              echo "Lengkapi Secrets berikut di **GitHub Settings -> Environments -> \`staging\`** agar deploy otomatis ke server staging berjalan:"
+              echo "- \`STAGING_VM_HOST\`"
+              echo "- \`STAGING_VM_USER\`"
+              echo "- \`STAGING_VM_PASSWORD\`"
+              echo "- \`STAGING_URL\` *(opsional, untuk cek kesehatan otomatis setelah deploy)*"
+              echo ""
+              echo "Pasang juga skrip \`deploy-staging.sh\` di server staging sebagai \`/opt/datains-staging/deploy-staging.sh\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ -n "$STAGING_URL" ]]; then
+            echo "punya_url=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "punya_url=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy ke VM Staging via SSH
+        if: steps.cek-secrets.outputs.siap == 'true'
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.STAGING_VM_HOST }}
+          username: ${{ secrets.STAGING_VM_USER }}
+          password: ${{ secrets.STAGING_VM_PASSWORD }}
+          script_stop: true
+          command_timeout: 30m
+          script: /opt/datains-staging/deploy-staging.sh
+
+      - name: Cek server staging merespons setelah deploy
+        if: steps.cek-secrets.outputs.siap == 'true' && steps.cek-secrets.outputs.punya_url == 'true'
+        env:
+          STAGING_URL: ${{ secrets.STAGING_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL="${STAGING_URL%/}"
+          for i in $(seq 1 15); do
+            CODE=$(curl -s -o /dev/null -w "%{http_code}" "$URL/" || echo "000")
+            if [[ "$CODE" == "200" ]]; then
+              echo "Server staging aktif dan merespons HTTP 200 di $URL/"
+              exit 0
+            fi
+            echo "Percobaan $i: HTTP $CODE, menunggu 5 detik..."
+            sleep 5
+          done
+          echo "Server staging tidak merespons HTTP 200 di $URL/"
+          exit 1

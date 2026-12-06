@@ -1,0 +1,302 @@
+name: CI — Pengujian Otomatis
+
+# Jalur alur kerja:
+#   feature/* -> PR ke develop   : jalankan uji BE / FE otomatis sesuai folder yang berubah
+#   develop   -> PR ke staging   : jalankan uji BE + FE + uji integrasi FE <-> BE penuh
+#   staging   -> PR ke main      : jalankan uji BE + FE + uji integrasi penuh sebelum ACC merge
+on:
+  pull_request:
+    branches: [develop, staging, main]
+  push:
+    branches: [develop, staging]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deteksi-perubahan:
+    name: Deteksi Perubahan
+    runs-on: ubuntu-latest
+    outputs:
+      be: ${{ steps.cek.outputs.be }}
+      fe: ${{ steps.cek.outputs.fe }}
+      integrasi: ${{ steps.cek.outputs.integrasi }}
+    steps:
+      - name: Checkout kode
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Tentukan komponen yang perlu diuji
+        id: cek
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Untuk staging, main, atau pemicu manual: jalankan seluruh pengujian + integrasi FE-BE.
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]] \
+            || [[ "${{ github.base_ref }}" == "staging" ]] \
+            || [[ "${{ github.base_ref }}" == "main" ]] \
+            || [[ "${{ github.ref }}" == "refs/heads/staging" ]]; then
+            echo "be=true" >> "$GITHUB_OUTPUT"
+            echo "fe=true" >> "$GITHUB_OUTPUT"
+            echo "integrasi=true" >> "$GITHUB_OUTPUT"
+            echo "Mode penuh: uji BE, FE, dan integrasi FE <-> BE."
+            exit 0
+          fi
+
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            FILES=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD || true)
+          else
+            BEFORE="${{ github.event.before }}"
+            if [[ -z "$BEFORE" || "$BEFORE" == "0000000000000000000000000000000000000000" ]]; then
+              echo "be=true" >> "$GITHUB_OUTPUT"
+              echo "fe=true" >> "$GITHUB_OUTPUT"
+              echo "integrasi=true" >> "$GITHUB_OUTPUT"
+              echo "Push branch baru: jalankan pengujian penuh."
+              exit 0
+            fi
+            FILES=$(git diff --name-only "$BEFORE" "${{ github.sha }}" || true)
+          fi
+
+          echo "File berubah:"
+          echo "$FILES"
+
+          BE=false
+          FE=false
+          INTEGRASI=false
+
+          if echo "$FILES" | grep -qE '^BE/'; then BE=true; fi
+          if echo "$FILES" | grep -qE '^FE/'; then FE=true; fi
+          if echo "$FILES" | grep -qE '^(scripts/|\.github/workflows/ci\.yml)'; then
+            BE=true
+            FE=true
+            INTEGRASI=true
+          fi
+          if [[ "$BE" == "true" && "$FE" == "true" ]]; then
+            INTEGRASI=true
+          fi
+
+          echo "be=$BE" >> "$GITHUB_OUTPUT"
+          echo "fe=$FE" >> "$GITHUB_OUTPUT"
+          echo "integrasi=$INTEGRASI" >> "$GITHUB_OUTPUT"
+          echo "Hasil deteksi -> BE=$BE, FE=$FE, INTEGRASI=$INTEGRASI"
+
+  uji-be:
+    name: Uji Backend (BE)
+    runs-on: ubuntu-latest
+    needs: deteksi-perubahan
+    if: needs.deteksi-perubahan.outputs.be == 'true'
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: datains
+          POSTGRES_USER: datains
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U datains -d datains"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://datains@127.0.0.1:5432/datains
+      PORT: "4000"
+      ADMIN_LOGIN_PATH: masuk-admin-ci
+      ADMIN_USERNAME: admin
+      SINKRON_TERJADWAL: "off"
+    steps:
+      - name: Checkout kode
+        uses: actions/checkout@v4
+
+      - name: Siapkan Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: BE/package-lock.json
+
+      - name: Pasang dependensi BE
+        working-directory: BE
+        run: npm ci
+
+      - name: Validasi skema Prisma
+        working-directory: BE
+        run: npx prisma validate
+
+      - name: Periksa tipe TypeScript (BE)
+        working-directory: BE
+        run: npm run typecheck
+
+      - name: Build BE
+        working-directory: BE
+        run: npm run build
+
+      - name: Terapkan migrasi database
+        working-directory: BE
+        run: npm run db:deploy
+
+      - name: Uji asap API BE (kesehatan, kunci internal, autentikasi)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ADMIN_SESSION_SECRET=$(node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))")
+          SUMBER_DATA_SECRET=$(node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))")
+          INTERNAL_API_KEY=$(node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))")
+          ADMIN_PASSWORD="Ci$(node -e "console.log(require('crypto').randomBytes(12).toString('hex'))")!"
+          echo "::add-mask::$ADMIN_SESSION_SECRET"
+          echo "::add-mask::$SUMBER_DATA_SECRET"
+          echo "::add-mask::$INTERNAL_API_KEY"
+          echo "::add-mask::$ADMIN_PASSWORD"
+
+          HASH_LINE=$(node BE/scripts/hash-admin-password.mjs "$ADMIN_PASSWORD")
+          export ADMIN_SESSION_SECRET SUMBER_DATA_SECRET INTERNAL_API_KEY ADMIN_PASSWORD
+          export "$HASH_LINE"
+          export BE_URL="http://127.0.0.1:4000"
+
+          (cd BE && node dist/index.js) &
+          BE_PID=$!
+          trap 'kill $BE_PID 2>/dev/null || true' EXIT
+
+          node scripts/uji-integrasi.mjs --be-only
+
+  uji-fe:
+    name: Uji Frontend (FE)
+    runs-on: ubuntu-latest
+    needs: deteksi-perubahan
+    if: needs.deteksi-perubahan.outputs.fe == 'true'
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Checkout kode
+        uses: actions/checkout@v4
+
+      - name: Siapkan Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: FE/package-lock.json
+
+      - name: Pasang dependensi FE
+        working-directory: FE
+        run: npm ci
+
+      - name: Generate tipe route Next.js & periksa TypeScript (FE)
+        working-directory: FE
+        run: |
+          npx next typegen
+          npm run typecheck
+
+      - name: Periksa ESLint (FE)
+        working-directory: FE
+        run: npm run lint
+
+      - name: Build FE
+        working-directory: FE
+        run: npm run build
+
+  uji-integrasi:
+    name: Uji Integrasi FE + BE
+    runs-on: ubuntu-latest
+    needs: [deteksi-perubahan, uji-be, uji-fe]
+    if: >-
+      always()
+      && needs.deteksi-perubahan.outputs.integrasi == 'true'
+      && !contains(needs.*.result, 'failure')
+      && !contains(needs.*.result, 'cancelled')
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: datains
+          POSTGRES_USER: datains
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U datains -d datains"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://datains@127.0.0.1:5432/datains
+      PORT: "4000"
+      BE_URL: http://127.0.0.1:4000
+      FE_URL: http://127.0.0.1:3000
+      ADMIN_LOGIN_PATH: masuk-admin-ci
+      ADMIN_USERNAME: admin
+      SINKRON_TERJADWAL: "off"
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Checkout kode
+        uses: actions/checkout@v4
+
+      - name: Siapkan Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Pasang dependensi & build BE
+        working-directory: BE
+        run: |
+          npm ci
+          npm run build
+          npm run db:deploy
+          npm run db:seed
+
+      - name: Pasang dependensi & build FE
+        working-directory: FE
+        run: |
+          npm ci
+          npm run build
+
+      - name: Jalankan BE + FE dan uji integrasi end-to-end
+        shell: bash
+        run: |
+          set -euo pipefail
+          ADMIN_SESSION_SECRET=$(node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))")
+          SUMBER_DATA_SECRET=$(node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))")
+          INTERNAL_API_KEY=$(node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))")
+          ADMIN_PASSWORD="Ci$(node -e "console.log(require('crypto').randomBytes(12).toString('hex'))")!"
+          echo "::add-mask::$ADMIN_SESSION_SECRET"
+          echo "::add-mask::$SUMBER_DATA_SECRET"
+          echo "::add-mask::$INTERNAL_API_KEY"
+          echo "::add-mask::$ADMIN_PASSWORD"
+
+          HASH_LINE=$(node BE/scripts/hash-admin-password.mjs "$ADMIN_PASSWORD")
+          export ADMIN_SESSION_SECRET SUMBER_DATA_SECRET INTERNAL_API_KEY ADMIN_PASSWORD
+          export "$HASH_LINE"
+
+          (cd BE && node dist/index.js) &
+          BE_PID=$!
+
+          (cd FE && PORT=3000 HOSTNAME=127.0.0.1 npm run start) &
+          FE_PID=$!
+
+          trap 'kill $BE_PID $FE_PID 2>/dev/null || true' EXIT
+
+          node scripts/uji-integrasi.mjs
+
+  ci-gate:
+    name: CI Gate
+    runs-on: ubuntu-latest
+    needs: [deteksi-perubahan, uji-be, uji-fe, uji-integrasi]
+    if: always()
+    steps:
+      - name: Evaluasi hasil semua pengujian
+        shell: bash
+        run: |
+          RESULTS="${{ needs.deteksi-perubahan.result }} ${{ needs.uji-be.result }} ${{ needs.uji-fe.result }} ${{ needs.uji-integrasi.result }}"
+          echo "Status job: $RESULTS"
+          for r in $RESULTS; do
+            if [[ "$r" != "success" && "$r" != "skipped" ]]; then
+              echo "CI gagal karena ada job berstatus: $r"
+              exit 1
+            fi
+          done
+          echo "Semua pengujian yang relevan lulus."
