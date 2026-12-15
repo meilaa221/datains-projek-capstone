@@ -45,8 +45,15 @@ async function headerDasar() {
   return hasil;
 }
 
+const BATAS_WAKTU_MS = 15_000;
+const JEDA_ULANG_MS = 300;
+const STATUS_SEMENTARA = new Set([502, 503, 504]);
+
 /** Request mentah ke backend (mis. unduhan CSV). `path` tanpa awalan /api, mis. "/admin/data". */
 export async function apiFetch(path: string, init: { method?: string; body?: unknown } = {}): Promise<Response> {
+  const method = (init.method ?? "GET").toUpperCase();
+  const bolehUlang = method === "GET" || method === "HEAD";
+  const maksPercobaan = bolehUlang ? 2 : 1;
   const header = await headerDasar();
   let body: BodyInit | undefined;
   if (init.body instanceof FormData) body = init.body;
@@ -54,12 +61,33 @@ export async function apiFetch(path: string, init: { method?: string; body?: unk
     header["Content-Type"] = "application/json";
     body = JSON.stringify(init.body);
   }
-  try {
-    return await fetch(`${BE_URL}/api${path}`, { method: init.method ?? "GET", headers: header, body, cache: "no-store" });
-  } catch (error) {
-    console.error(`[datains] Backend tidak bisa dihubungi (${BE_URL}):`, error);
-    throw new GalatApi("Server backend Datains tidak bisa dihubungi. Coba lagi beberapa saat lagi.", 503);
+
+  let galatTerakhir: unknown;
+  for (let percobaan = 1; percobaan <= maksPercobaan; percobaan++) {
+    try {
+      const response = await fetch(`${BE_URL}/api${path}`, {
+        method,
+        headers: header,
+        body,
+        cache: "no-store",
+        signal: AbortSignal.timeout(BATAS_WAKTU_MS),
+      });
+      if (bolehUlang && percobaan < maksPercobaan && STATUS_SEMENTARA.has(response.status)) {
+        await new Promise((resolve) => setTimeout(resolve, JEDA_ULANG_MS));
+        continue;
+      }
+      return response;
+    } catch (error) {
+      galatTerakhir = error;
+      if (percobaan < maksPercobaan) {
+        await new Promise((resolve) => setTimeout(resolve, JEDA_ULANG_MS));
+        continue;
+      }
+    }
   }
+
+  console.error(`[datains] Backend tidak bisa dihubungi (${BE_URL}):`, galatTerakhir);
+  throw new GalatApi("Server backend Datains tidak bisa dihubungi. Coba lagi beberapa saat lagi.", 503);
 }
 
 async function baca<T>(response: Response): Promise<T> {

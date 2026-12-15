@@ -24,31 +24,89 @@ export interface LoadedPage {
   tables: Record<string, ResolvedTable>;
 }
 
+export async function muatGrafikAman(ids: string[], path: string): Promise<Record<string, RenderedChart>> {
+  if (!ids.length) return {};
+  try {
+    return await getRenderedCharts(ids);
+  } catch (error) {
+    console.error(`[datains] Gagal merender kumpulan grafik di halaman ${path}, mencoba satu per satu:`, error);
+    const hasil: Record<string, RenderedChart> = {};
+    for (const id of ids) {
+      try {
+        Object.assign(hasil, await getRenderedCharts([id]));
+      } catch (galatGrafik) {
+        console.error(`[datains] Grafik ${id} dilewati karena gagal dirender di halaman ${path}:`, galatGrafik);
+      }
+    }
+    return hasil;
+  }
+}
+
+async function muatDatasetAman(ids: string[], path: string): Promise<Map<string, DatasetRowData[]>> {
+  if (!ids.length) return new Map();
+  try {
+    const datasets = await prisma.dataset.findMany({
+      where: { id: { in: ids } },
+      include: { rows: { select: { data: true }, orderBy: { id: "asc" } } },
+    });
+    return new Map(datasets.map((dataset) => [dataset.id, dataset.rows.map((row) => row.data as DatasetRowData)]));
+  } catch (error) {
+    console.error(`[datains] Gagal memuat kumpulan dataset tabel di halaman ${path}, mencoba satu per satu:`, error);
+    const peta = new Map<string, DatasetRowData[]>();
+    for (const id of ids) {
+      try {
+        const dataset = await prisma.dataset.findUnique({
+          where: { id },
+          include: { rows: { select: { data: true }, orderBy: { id: "asc" } } },
+        });
+        if (dataset) peta.set(dataset.id, dataset.rows.map((row) => row.data as DatasetRowData));
+      } catch (galatDataset) {
+        console.error(`[datains] Dataset ${id} dilewati karena gagal dimuat di halaman ${path}:`, galatDataset);
+      }
+    }
+    return peta;
+  }
+}
+
 export async function loadPage(path: string): Promise<LoadedPage | null> {
   const page = await prisma.page.findUnique({ where: { path }, include: { blocks: { orderBy: { urutan: "asc" } } } });
   if (!page) return null;
 
-  const blocks = page.blocks.map(normalizeBlock).filter((block): block is BlockData => block !== null);
+  const blocks: BlockData[] = [];
+  for (const rawBlock of page.blocks) {
+    try {
+      const normalized = normalizeBlock(rawBlock);
+      if (normalized) blocks.push(normalized);
+    } catch (error) {
+      console.error(`[datains] Blok ${rawBlock.id} dilewati karena gagal dinormalisasi di halaman ${path}:`, error);
+    }
+  }
 
-  const chartIds = blocks.flatMap((block) => (block.tipe === "grafik" ? [(block.props as BlockPropsMap["grafik"]).chartId] : []));
-  const datasetIds = blocks.flatMap((block) => {
-    const props = block.props as BlockPropsMap["tabel"];
-    return block.tipe === "tabel" && props.sumber === "dataset" && props.datasetId ? [props.datasetId] : [];
-  });
+  const chartIds = [...new Set(blocks.flatMap((block) => (block.tipe === "grafik" ? [(block.props as BlockPropsMap["grafik"]).chartId] : [])).filter(Boolean))];
+  const datasetIds = [
+    ...new Set(
+      blocks.flatMap((block) => {
+        const props = block.props as BlockPropsMap["tabel"];
+        return block.tipe === "tabel" && props.sumber === "dataset" && props.datasetId ? [props.datasetId] : [];
+      }),
+    ),
+  ];
 
-  const [charts, datasets] = await Promise.all([
-    getRenderedCharts([...new Set(chartIds.filter(Boolean))]),
-    datasetIds.length
-      ? prisma.dataset.findMany({ where: { id: { in: datasetIds } }, include: { rows: { select: { data: true }, orderBy: { id: "asc" } } } })
-      : Promise.resolve([]),
+  const [charts, rowsByDataset] = await Promise.all([
+    muatGrafikAman(chartIds, path),
+    muatDatasetAman(datasetIds, path),
   ]);
-  const rowsByDataset = new Map(datasets.map((dataset) => [dataset.id, dataset.rows.map((row) => row.data as DatasetRowData)]));
 
   const tables: Record<string, ResolvedTable> = {};
   for (const block of blocks) {
     if (block.tipe !== "tabel") continue;
     const props = block.props as BlockPropsMap["tabel"];
-    tables[block.id] = resolveTable(props, props.sumber === "dataset" ? rowsByDataset.get(props.datasetId) ?? [] : null);
+    try {
+      tables[block.id] = resolveTable(props, props.sumber === "dataset" ? rowsByDataset.get(props.datasetId) ?? [] : null);
+    } catch (error) {
+      console.error(`[datains] Tabel pada blok ${block.id} gagal diresolusi di halaman ${path}:`, error);
+      tables[block.id] = { kolom: Array.isArray(props.kolom) ? props.kolom : [], rows: [], totalRow: null };
+    }
   }
 
   return { judul: page.judul, blocks, charts, tables };

@@ -53,7 +53,7 @@ function Pencarian() {
     <KotakCari
       id="hasil-cari-dashboard"
       label="Cari halaman atau grafik"
-      placeholder="Cari halaman atau grafik…"
+      placeholder="Cari halaman / grafik…"
       className="max-w-md"
       kata={kata}
       onKata={setKata}

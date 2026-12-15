@@ -5,8 +5,11 @@ import { ADMIN_SESSION_COOKIE, isValidAdminSession } from "@/lib/admin-session";
 const ADMIN_LOGIN_ROUTE = "/superadmin/login";
 const ADMIN_PANEL_ROUTE = "/superadmin";
 
-function notFound() {
-  return new NextResponse("Not Found", { status: 404 });
+function notFound(request: NextRequest) {
+  const halaman404 = NextResponse.rewrite(new URL("/halaman-tidak-ditemukan", request.url), { status: 404 });
+  halaman404.headers.set("Cache-Control", "no-store");
+  halaman404.headers.set("X-Robots-Tag", "noindex, nofollow");
+  return halaman404;
 }
 
 // Halaman superadmin tidak punya URL publik. Login hanya lewat path rahasia ADMIN_LOGIN_PATH
@@ -27,11 +30,11 @@ export function proxy(request: NextRequest) {
   }
 
   if (pathname === ADMIN_LOGIN_ROUTE || pathname.startsWith(`${ADMIN_LOGIN_ROUTE}/`)) {
-    return notFound();
+    return notFound(request);
   }
 
   if (pathname === ADMIN_PANEL_ROUTE || pathname.startsWith(`${ADMIN_PANEL_ROUTE}/`)) {
-    return loggedIn ? NextResponse.next() : notFound();
+    return loggedIn ? NextResponse.next() : notFound(request);
   }
 
   return NextResponse.next();

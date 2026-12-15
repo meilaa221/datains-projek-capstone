@@ -67,9 +67,17 @@ function tulis(path, isi) {
   console.log(`  ${path} (${(isi.length / 1024).toFixed(0)} KB)`);
 }
 
+const jenjangByProdi = Object.fromEntries(PRODI.map((p) => [p.kode, p.jenjang]));
 const prodiRows = PRODI.map((p) => ({ kode: p.kode, nama: p.nama, jenjang: p.jenjang, fakultas_kode: p.fakultas, akreditasi: p.akreditasi, kuota: p.kuota }));
 const kolomProdi = ["kode", "nama", "jenjang", "fakultas_kode", "akreditasi", "kuota"];
 const kolomMhs = ["nim", "nama", "jenis_kelamin", "prodi_kode", "angkatan", "status", "ipk", "sks_lulus", "provinsi_asal", "jalur_masuk"];
+const mahasiswaRows = MAHASISWA.map((mhs) => {
+  if (mhs.status === "LULUS") return mhs;
+  const jenjang = jenjangByProdi[mhs.prodi_kode] ?? "S1";
+  const keluar = mhs.status === "DO" || mhs.status === "MENGUNDURKAN DIRI";
+  const maksSks = jenjang === "S2" ? (keluar ? 24 : 38) : jenjang === "D3" ? (keluar ? 84 : 108) : keluar ? 110 : 142;
+  return { ...mhs, sks_lulus: Math.max(0, Math.min(maksSks, mhs.sks_lulus)) };
+});
 // Status kerja/waktu tunggu lulusan adalah data tracer study (CDC), jadi ada di file tracer, bukan di SIAKAD.
 const kolomLulusan = ["nim", "prodi_kode", "jenis_keluar", "tanggal_keluar", "tahun_keluar", "ipk", "masa_studi_bulan"];
 const kolomMbkm = ["id", "nim", "tahun", "kategori", "mitra", "sks_diakui"];
@@ -114,7 +122,7 @@ CREATE TABLE aktivitas_mbkm (
 
 ${insert("fakultas", ["kode", "nama"], FAKULTAS, "mariadb")}
 ${insert("prodi", kolomProdi, prodiRows, "mariadb")}
-${insert("mahasiswa", kolomMhs, MAHASISWA, "mariadb")}
+${insert("mahasiswa", kolomMhs, mahasiswaRows, "mariadb")}
 ${insert("lulusan", kolomLulusan, LULUSAN, "mariadb")}
 ${insert("aktivitas_mbkm", kolomMbkm, AKTIVITAS_MBKM, "mariadb")}
 

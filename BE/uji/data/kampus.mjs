@@ -54,9 +54,27 @@ export const PRODI = [
   { kode: "74101", nama: "Magister Ilmu Hukum", jenjang: "S2", fakultas: "FH", akreditasi: "Baik", kuota: 30 },
 ];
 
-const NAMA_DEPAN = ["Ahmad", "Budi", "Citra", "Dewi", "Eko", "Fajar", "Gita", "Hana", "Indra", "Joko", "Kurnia", "Lestari", "Muhammad", "Nur", "Okta", "Putri", "Rizky", "Sari", "Taufik", "Utami", "Wahyu", "Yusuf", "Zahra", "Aditya", "Bayu", "Dian", "Fitri", "Galih", "Intan", "Nanda", "Rahmat", "Siti", "Tri", "Wulan", "Arif", "Ayu", "Dimas", "Laras", "Reza", "Salsabila"];
-const NAMA_BELAKANG = ["Pratama", "Saputra", "Wijaya", "Lestari", "Hidayat", "Nugroho", "Rahmawati", "Kusuma", "Santoso", "Permata", "Setiawan", "Handayani", "Maulana", "Puspita", "Firmansyah", "Anggraini", "Ramadhan", "Wulandari", "Gunawan", "Safitri", "Hakim", "Utomo", "Purnama", "Syahputra", "Novitasari"];
-const nama = () => `${pilih(NAMA_DEPAN)} ${pilih(NAMA_BELAKANG)}`;
+const NAMA_DEPAN_L = ["Ahmad", "Budi", "Eko", "Fajar", "Indra", "Joko", "Muhammad", "Rizky", "Taufik", "Wahyu", "Yusuf", "Aditya", "Bayu", "Galih", "Rahmat", "Arif", "Dimas", "Reza", "Bagus", "Hendra"];
+const NAMA_BELAKANG_L = ["Pratama", "Saputra", "Wijaya", "Hidayat", "Nugroho", "Kusuma", "Santoso", "Setiawan", "Maulana", "Firmansyah", "Ramadhan", "Gunawan", "Hakim", "Utomo", "Purnama", "Syahputra"];
+const NAMA_DEPAN_P = ["Citra", "Dewi", "Gita", "Hana", "Lestari", "Nur", "Putri", "Sari", "Utami", "Zahra", "Dian", "Fitri", "Intan", "Nanda", "Siti", "Wulan", "Ayu", "Laras", "Salsabila", "Amelia"];
+const NAMA_BELAKANG_P = ["Lestari", "Rahmawati", "Permata", "Handayani", "Puspita", "Anggraini", "Wulandari", "Safitri", "Novitasari", "Kusuma", "Wijaya", "Purnama", "Maharani", "Azzahra", "Pratiwi", "Kusumawati"];
+const pilihDari = (list, r) => list[Math.floor(r * list.length)];
+const namaSesuaiGender = (jk, rDepan = acak(), rBelakang = acak()) =>
+  jk === "P" ? `${pilihDari(NAMA_DEPAN_P, rDepan)} ${pilihDari(NAMA_BELAKANG_P, rBelakang)}` : `${pilihDari(NAMA_DEPAN_L, rDepan)} ${pilihDari(NAMA_BELAKANG_L, rBelakang)}`;
+const nama = (jk) => (jk ? namaSesuaiGender(jk) : `${pilih([...NAMA_DEPAN_L, ...NAMA_DEPAN_P])} ${pilih([...NAMA_BELAKANG_L, ...NAMA_BELAKANG_P])}`);
+
+function hitungSksLulus(jenjang, status, tahunBerjalan) {
+  if (status === "LULUS") return jenjang === "S2" ? 42 : jenjang === "D3" ? 110 : 144;
+  const pengurang = antara(0, 20);
+  if (status === "DO" || status === "MENGUNDURKAN DIRI") {
+    if (jenjang === "S2") return Math.max(6, Math.min(24, Math.min(tahunBerjalan, 2) * 14 - Math.floor(pengurang / 2)));
+    if (jenjang === "D3") return Math.max(12, Math.min(84, Math.min(tahunBerjalan, 3) * 28 - pengurang));
+    return Math.max(12, Math.min(110, Math.min(tahunBerjalan, 4) * 28 - pengurang));
+  }
+  if (jenjang === "S2") return Math.max(0, Math.min(38, tahunBerjalan * 18 - Math.floor(pengurang / 2)));
+  if (jenjang === "D3") return Math.max(0, Math.min(108, tahunBerjalan * 36 - pengurang));
+  return Math.max(0, Math.min(142, tahunBerjalan * 36 - pengurang));
+}
 
 // Nama provinsi mengikuti penamaan resmi agar cocok dengan blok Peta Sebaran.
 export const PROVINSI = [
@@ -83,16 +101,19 @@ for (const angkatan of ANGKATAN) {
       else if (tahunBerjalan === lamaStudi) status = bobot([["LULUS", 45], ["AKTIF", 45], ["CUTI", 4], ["NON-AKTIF", 3], ["DO", 3]]);
       else status = bobot([["AKTIF", 90], ["CUTI", 5], ["NON-AKTIF", 3], ["MENGUNDURKAN DIRI", 2]]);
       const ipk = bulat(Math.min(4, 2.4 + acak() * 1.4 + (status === "LULUS" ? 0.15 : 0)));
+      const rDepan = acak();
+      const rBelakang = acak();
+      const jenis_kelamin = acak() < 0.54 ? "P" : "L";
       const mhs = {
         id: `mhs-${String(urut).padStart(5, "0")}`,
         nim: `${String(angkatan).slice(2)}${prodi.kode.slice(0, 3)}${String(urut).padStart(4, "0")}`,
-        nama: nama(),
-        jenis_kelamin: acak() < 0.54 ? "P" : "L",
+        nama: namaSesuaiGender(jenis_kelamin, rDepan, rBelakang),
+        jenis_kelamin,
         prodi_kode: prodi.kode,
         angkatan,
         status,
         ipk,
-        sks_lulus: status === "LULUS" ? (prodi.jenjang === "S2" ? 42 : prodi.jenjang === "D3" ? 110 : 144) : Math.min(144, tahunBerjalan * 36 - antara(0, 20)),
+        sks_lulus: hitungSksLulus(prodi.jenjang, status, tahunBerjalan),
         provinsi_asal: bobot(PROVINSI),
         jalur_masuk: bobot([["SNBP", 25], ["SNBT", 30], ["Mandiri", 45]]),
       };
@@ -146,15 +167,20 @@ for (const prodi of PRODI) {
 }
 
 const UNIT_TENDIK = ["Biro Akademik", "Biro Keuangan", "Biro SDM", "Perpustakaan", "Pusat Teknologi Informasi", "Lembaga Penjaminan Mutu", "Lembaga Penelitian", "Bagian Kemahasiswaan"];
-export const TENDIK = Array.from({ length: 120 }, (_, i) => ({
-  nip: `1990${String(100000 + i * 37).slice(-6)}`,
-  nama: nama(),
-  jenis_kelamin: acak() < 0.55 ? "P" : "L",
-  unit: pilih(UNIT_TENDIK),
-  pendidikan: bobot([["SMA", 15], ["D3", 20], ["S1", 50], ["S2", 15]]),
-  golongan: pilih(["II/c", "II/d", "III/a", "III/b", "III/c", "III/d", "IV/a"]),
-  status: bobot([["Tetap", 75], ["Kontrak", 25]]),
-}));
+export const TENDIK = Array.from({ length: 120 }, (_, i) => {
+  const rDepan = acak();
+  const rBelakang = acak();
+  const jenis_kelamin = acak() < 0.55 ? "P" : "L";
+  return {
+    nip: `1990${String(100000 + i * 37).slice(-6)}`,
+    nama: namaSesuaiGender(jenis_kelamin, rDepan, rBelakang),
+    jenis_kelamin,
+    unit: pilih(UNIT_TENDIK),
+    pendidikan: bobot([["SMA", 15], ["D3", 20], ["S1", 50], ["S2", 15]]),
+    golongan: pilih(["II/c", "II/d", "III/a", "III/b", "III/c", "III/d", "IV/a"]),
+    status: bobot([["Tetap", 75], ["Kontrak", 25]]),
+  };
+});
 
 const TOPIK = ["Kecerdasan Buatan", "Sistem Informasi Desa", "Energi Terbarukan", "UMKM Digital", "Akuntansi Syariah", "Kesehatan Ibu dan Anak", "Literasi Anak", "Hukum Siber", "Pembelajaran Daring", "Keamanan Jaringan", "Pemasaran Digital", "Gizi Masyarakat"];
 export const PUBLIKASI = [];

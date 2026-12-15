@@ -25,6 +25,8 @@ export async function generateMetadata(props: PageProps<"/[[...slug]]">): Promis
 
 export default async function DashboardPage(props: PageProps<"/[[...slug]]">) {
   const { slug } = await props.params;
+  // Tanpa loading.tsx di segmen [[...slug]], Next.js menunggu loadPage selesai sebelum mengirim header status,
+  // sehingga pemanggilan notFound() mengembalikan HTTP 404 asli (bukan Soft 404 HTTP 200).
   const page = await loadPage(toPath(slug));
   if (!page) notFound();
 

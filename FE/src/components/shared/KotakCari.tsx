@@ -80,7 +80,7 @@ export function KotakCari<T>({
           setBuka(true);
         }}
         onKeyDown={navigasi.onKeyDown}
-        className="w-full rounded-full bg-gray-100 py-2.5 pl-10 pr-14 text-sm text-gray-700 placeholder:text-gray-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#003421]/20 [&::-webkit-search-cancel-button]:hidden"
+        className="w-full rounded-full bg-gray-100 py-2.5 pl-10 pr-4 text-sm text-gray-700 placeholder:text-gray-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#003421]/20 md:pr-14 [&::-webkit-search-cancel-button]:hidden"
       />
       <kbd className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded border border-gray-300 bg-white px-1.5 py-0.5 font-inter text-[10px] text-gray-500 md:block">
         Ctrl K
